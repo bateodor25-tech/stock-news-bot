@@ -1,146 +1,103 @@
 # Stock News Telegram Bot
 
-A free, real-time stock news monitoring bot that sends you Telegram messages about news for your watchlist.
+A small Python bot that checks [Finnhub](https://finnhub.io) every few minutes and
+sends new articles to a Telegram chat. It forwards
 
-## Features
-- ✅ Monitors specific stocks: MSFT, ORCL, META, AMZN, ALAB, NBIS, LAES, BBAI
-- ✅ Tracks AI, semiconductors, space, robotics, and tech infrastructure news
-- ✅ Checks every 5 minutes for new articles
-- ✅ Sends instant Telegram notifications
-- ✅ Avoids duplicate messages
-- ✅ 100% free to run
+- all company news for the stocks on a watchlist, and
+- general market news that mentions one of a list of keywords.
 
-## Setup Instructions
+Each article is sent as a short message with headline, summary, source, time (UTC) and
+link. Articles already sent are remembered in a JSON file.
 
-### Step 1: Get Your API Keys
+## Setup
 
-#### A. Finnhub API Key (News Source)
-1. Go to https://finnhub.io
-2. Click "Get free API key"
-3. Sign up with your email
-4. Copy your API key from the dashboard
+You need Python 3.10 or newer and three values:
 
-#### B. Telegram Bot Token
-1. Open Telegram and search for `@BotFather`
-2. Start a chat and send `/newbot`
-3. Follow prompts to name your bot
-4. Copy the bot token (looks like `1234567890:ABCdefGHIjklMNOpqrsTUVwxyz`)
-
-#### C. Your Telegram Chat ID
-1. Search for `@userinfobot` on Telegram
-2. Start a chat and send `/start`
-3. Copy your ID (a number like `123456789`)
-
-### Step 2: Local Testing (Optional)
+1. **Finnhub API key**: register at <https://finnhub.io> and copy the key from the
+   dashboard.
+2. **Telegram bot token**: send `/newbot` to `@BotFather` and follow the prompts.
+3. **Telegram chat ID**: send `/start` to `@userinfobot` to see your ID. Then open your
+   own bot and send it `/start`; bots cannot write to you before that.
 
 ```bash
-# Install Python dependencies
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-# Create .env file with your keys
-cp .env.example .env
-# Edit .env and add your actual API keys
-
-# Run the bot locally
+cp .env.example .env          # fill in the three values
+python check_config.py        # checks the credentials, sends nothing
+python check_config.py --send # also sends a test message
 python stock_news_bot.py
 ```
 
-### Step 3: Deploy to Render.com (Free 24/7 Hosting)
+## Configuration
 
-1. **Create Render Account**
-   - Go to https://render.com
-   - Sign up with GitHub (recommended)
+Set these as environment variables or in `.env`. Never commit `.env`.
 
-2. **Push Code to GitHub**
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit"
-   git branch -M main
-   git remote add origin https://github.com/YOUR_USERNAME/stock-news-bot.git
-   git push -u origin main
-   ```
+| Variable | Default | Meaning |
+|---|---|---|
+| `FINNHUB_API_KEY` | required | Finnhub API key |
+| `TELEGRAM_BOT_TOKEN` | required | Token from `@BotFather` |
+| `TELEGRAM_CHAT_ID` | required | Chat that receives the messages |
+| `WATCHLIST` | `DEFAULT_WATCHLIST` in `stock_news_bot.py` | Comma-separated symbols |
+| `KEYWORDS` | `DEFAULT_KEYWORDS` in `stock_news_bot.py` | Comma-separated words or phrases for general news |
+| `CHECK_INTERVAL_MINUTES` | `5` | Pause between checks |
+| `SENT_ARTICLES_FILE` | `sent_articles.json` | Where handled article ids are stored |
+| `COLD_START_LOOKBACK_MINUTES` | `60` | Without a stored history, articles older than this at startup are skipped |
+| `PORT` | `10000` | Port of the status page |
 
-3. **Create Web Service on Render**
-   - Click "New +" → "Web Service"
-   - Connect your GitHub repository
-   - Settings:
-     - **Name**: stock-news-bot
-     - **Environment**: Python 3
-     - **Build Command**: `pip install -r requirements.txt`
-     - **Start Command**: `python stock_news_bot.py`
-     - **Instance Type**: Free
+Keywords match whole words regardless of case, including plural and possessive endings:
+`chip` matches "chips" but not "chipotle", and `AI` does not match "said".
 
-4. **Add Environment Variables**
-   - In Render dashboard, go to "Environment"
-   - Add three variables:
-     - `FINNHUB_API_KEY` = your_finnhub_key
-     - `TELEGRAM_BOT_TOKEN` = your_bot_token
-     - `TELEGRAM_CHAT_ID` = your_chat_id
+## Deploy on Render
 
-5. **Deploy**
-   - Click "Create Web Service"
-   - Wait 2-3 minutes for deployment
-   - Your bot is now running 24/7!
+1. Fork or push the repository to GitHub, then choose **New > Web Service** on
+   <https://render.com> and select it.
+2. Build command: `pip install -r requirements.txt`.
+   Start command: `python stock_news_bot.py`.
+3. Add the three required variables under **Environment** and create the service. The bot
+   sends a message when it starts.
 
-## How It Works
+The bot also serves `/` and `/health`, because Render expects a web service to listen on
+a port. `/health` only says that the process is running.
 
-1. **Every 5 minutes**, the bot:
-   - Checks Finnhub for news on your 8 stocks
-   - Checks general tech news for AI/semiconductor/space/robotics keywords
-   
-2. **When new relevant news is found**:
-   - Formats it nicely with headline, summary, source, and link
-   - Sends it to your Telegram
-   - Marks it as "sent" to avoid duplicates
+Two properties of the free plan matter:
 
-3. **Smart filtering**:
-   - Stock-specific news is always sent
-   - General news only sent if it matches your keywords
+- A service without incoming requests for 15 minutes is suspended. An uptime monitor
+  that requests `/health` every few minutes prevents this; a paid instance does not
+  sleep.
+- The disk is temporary, so the list of sent articles is lost at every restart or
+  deployment. `COLD_START_LOOKBACK_MINUTES` then limits repeated messages. To keep the
+  list, attach a persistent disk and point `SENT_ARTICLES_FILE` to it.
 
-## Customization
+## Behaviour on errors
 
-### Change Check Frequency
-In `stock_news_bot.py`, modify the last line:
-```python
-bot.run(interval_minutes=5)  # Change 5 to any number
+- Rate limits (HTTP 429), server errors and network failures from Telegram are retried up
+  to three times, respecting the waiting time Telegram asks for.
+- If Telegram stays unavailable, the check ends and unsent articles are tried again in the
+  next one. An article that Telegram rejects as invalid is logged and skipped.
+- The API key and the bot token are removed from log output.
+
+If no messages arrive, run `python check_config.py` and read the logs. On quiet days
+there may simply be no matching news.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
 ```
 
-### Add/Remove Stocks
-In `stock_news_bot.py`, update the list:
-```python
-self.stocks = ['MSFT', 'ORCL', 'META', 'AMZN', 'ALAB', 'NBIS', 'LAES', 'BBAI']
-```
+The tests replace all network access and never contact Finnhub or Telegram.
 
-### Modify Keywords
-In `stock_news_bot.py`, edit:
-```python
-self.keywords = [
-    'artificial intelligence', 'AI', # Add your own keywords here
-]
-```
+## Limitations
 
-## Troubleshooting
+- Company news covers yesterday and today (UTC). After a longer interruption older
+  articles are not sent.
+- If a request to Telegram times out after the message was delivered, the retry sends it
+  a second time.
+- One process serves one chat. News coverage depends on your Finnhub plan.
 
-**No messages received?**
-- Check bot logs on Render dashboard
-- Verify API keys are correct
-- Make sure you started your bot on Telegram (send `/start` to it)
-
-**Too many/few messages?**
-- Adjust keywords to be more/less specific
-- Change check interval (lower = more frequent)
-
-**Bot stopped working?**
-- Free tier on Render sleeps after 15 min of inactivity
-- Add a health check endpoint or upgrade to paid tier ($7/mo for always-on)
-
-## Costs
-
-- Finnhub: FREE (60 API calls/min)
-- Telegram: FREE (unlimited messages)
-- Render.com: FREE (with sleep after inactivity) or $7/month for 24/7
+The messages are forwarded news, not investment advice.
 
 ## License
 
-MIT - Use freely!
+MIT
